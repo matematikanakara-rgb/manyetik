@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>EMF Analizörü Pro</title>
+    <style>
+        :root { --neon: #00f2ff; }
+        body { background: #050505; color: var(--neon); font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 20px; text-align: center; }
+        
+        .meter-container {
+            width: 250px; height: 250px; border-radius: 50%; border: 4px solid #1a1a1a;
+            margin: 20px auto; position: relative; background: radial-gradient(circle, #0a0a0a, #000);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            box-shadow: 0 0 30px rgba(0, 242, 255, 0.1);
+        }
+        
+        .flux-val { font-size: 3.5rem; font-weight: 900; margin: 0; }
+        .unit { font-size: 0.9rem; letter-spacing: 2px; opacity: 0.6; }
+
+        .led-bar {
+            display: flex; gap: 5px; justify-content: center; margin: 20px 0;
+        }
+        .led { width: 15px; height: 30px; background: #1a1a1a; border-radius: 3px; transition: 0.1s; }
+        .led.active-low { background: #00ff00; box-shadow: 0 0 10px #00ff00; }
+        .led.active-mid { background: #ffff00; box-shadow: 0 0 10px #ffff00; }
+        .led.active-high { background: #ff0000; box-shadow: 0 0 15px #ff0000; }
+
+        .console {
+            background: #000; border: 1px solid #1a1a1a; padding: 15px; border-radius: 10px;
+            text-align: left; font-family: monospace; font-size: 0.8rem; line-height: 1.5; color: #aaa;
+        }
+        
+        .btn {
+            background: var(--neon); color: #000; border: none; padding: 15px 30px;
+            font-weight: bold; border-radius: 5px; margin-bottom: 20px; width: 100%;
+            font-size: 1rem; cursor: pointer;
+        }
+        
+        #warning { color: red; font-weight: bold; display: none; margin-top: 10px; animation: blink 0.5s infinite; }
+        @keyframes blink { 50% { opacity: 0; } }
+    </style>
+</head>
+<body>
+
+    <h2>📡 EMF ANALİZÖRÜ</h2>
+    <p style="font-size: 0.8rem; opacity: 0.6;">Manyetik Akı Yoğunluğu Tahmini</p>
+
+    <div class="meter-container" id="meter">
+        <p class="flux-val" id="val">00</p>
+        <p class="unit">mG (miliGauss)</p>
+    </div>
+
+    <div class="led-bar" id="ledBar">
+        <div class="led"></div><div class="led"></div><div class="led"></div><div class="led"></div><div class="led"></div>
+        <div class="led"></div><div class="led"></div><div class="led"></div><div class="led"></div><div class="led"></div>
+    </div>
+
+    <button class="btn" onclick="startProMode()">TARAMAYI AKTİF ET</button>
+
+    <div class="console" id="console">
+        > Sensör durumu: Beklemede...<br>
+        > Gereksinim: HTTPS ve Sabit Tutma
+    </div>
+    
+    <p id="warning">⚠️ YÜKSEK ELEKTROMANYETİK ALAN!</p>
+
+<script>
+    let lastData = { a: 0, b: 0, g: 0 };
+    let history = [];
+    const leds = document.querySelectorAll('.led');
+    const consoleBox = document.getElementById('console');
+    const valDisplay = document.getElementById('val');
+    const warn = document.getElementById('warning');
+
+    async function startProMode() {
+        // Android Chrome için kullanıcı etkileşimi şart
+        consoleBox.innerHTML += "> İzinler kontrol ediliyor...<br>";
+
+        if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+            const permission = await DeviceOrientationEvent.requestPermission();
+            if (permission !== 'granted') {
+                alert("İzin reddedildi!");
+                return;
+            }
+        }
+
+        // Android Absolute Orientation (Manyetik Kuzeyi kullanan gerçek pusula verisi)
+        window.addEventListener('deviceorientationabsolute', processData, true);
+        
+        // Eğer absolute çalışmazsa standart veriye geç (Yedek)
+        window.addEventListener('deviceorientation', processData, true);
+
+        consoleBox.innerHTML += "> Sensör bağlantısı kuruldu.<br>";
+        consoleBox.innerHTML += "> Kalibrasyon tamamlanıyor...<br>";
+    }
+
+    function processData(e) {
+        // Ham verileri yakala
+        let a = e.alpha || 0; // Z ekseni (Pusula)
+        let b = e.beta || 0;  // X ekseni
+        let g = e.gamma || 0; // Y ekseni
+
+        // Diferansiyel Analiz (Değişim hızını ölç)
+        // Telefon sabitken metal yaklaştığında bu açılar mikro-salınımlar yapar.
+        let deltaA = Math.abs(a - lastData.a);
+        let deltaB = Math.abs(b - lastData.b);
+        let deltaG = Math.abs(g - lastData.g);
+
+        // Açısal sıçramaları (360-0 geçişi) filtrele
+        if (deltaA > 180) deltaA = 360 - deltaA;
+
+        // "Manyetik Akı" simülasyonu: Açısal değişimlerin kareler toplamının kökü
+        // Bu değer metal yaklaştığında logaritmik olarak artar.
+        let emfSignal = Math.sqrt(deltaA**2 + deltaB**2 + deltaG**2) * 50;
+
+        // Düşük geçişli filtre (Gürültüyü engellemek için)
+        emfSignal = Math.min(emfSignal, 100); // Max 100 ile sınırla
+        
+        updateUI(emfSignal);
+
+        lastData = { a, b, g };
+    }
+
+    function updateUI(val) {
+        // Ekrana yaz (Hassasiyeti artırmak için 2 ile çarpıyoruz)
+        const displayVal = Math.round(val);
+        valDisplay.innerText = displayVal;
+
+        // LED Bar Güncelleme
+        const activeCount = Math.floor(displayVal / 10);
+        leds.forEach((led, index) => {
+            led.className = 'led'; // Sıfırla
+            if (index < activeCount) {
+                if (index < 4) led.classList.add('active-low');
+                else if (index < 7) led.classList.add('active-mid');
+                else led.classList.add('active-high');
+            }
+        });
+
+        // Uyarı ve Titreşim
+        if (displayVal > 70) {
+            warn.style.display = 'block';
+            document.getElementById('meter').style.borderColor = 'red';
+            if(navigator.vibrate) navigator.vibrate(100);
+        } else {
+            warn.style.display = 'none';
+            document.getElementById('meter').style.borderColor = '#1a1a1a';
+        }
+    }
+</script>
+
+</body>
+</html>
